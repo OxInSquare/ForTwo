@@ -19,7 +19,9 @@ body {
 #grain,body::after {
   position:fixed; inset:0; width:100%; height:100%; pointer-events:none;
 }
-#grain { image-rendering:pixelated }
+#grain,#space-dust { image-rendering:pixelated }
+#space-dust,#space-scene { position:fixed; inset:0; width:100%; height:100%; pointer-events:none }
+#space-dust { will-change:opacity }
 body::after {
   opacity:var(--scan,1); content:""; background:repeating-linear-gradient(transparent 0 3px,#0002 3px 4px);
 }
@@ -75,6 +77,11 @@ input::-moz-range-thumb { border:none; border-radius:0; width:4px; height:13px; 
 #cats, #flash { position:fixed; inset:0; overflow:hidden; pointer-events:none }
 #flash { opacity:0; background:white; mix-blend-mode:difference }
 aside { z-index:5 }
+#space-flash {
+  position:fixed; inset:0; z-index:4; pointer-events:none; opacity:0;
+  background:radial-gradient(ellipse at 50% 47%,#eaf4ff39 0 18%,#d9eaffad 48%,#a8c6ee 100%);
+}
+@media(prefers-reduced-motion:reduce) { #space-flash { display:none } }
 p span { display:inline-block }
 .space p span { will-change:transform }
 article { position:relative }
@@ -110,7 +117,10 @@ h1.torn > span { visibility:hidden }
 </head>
 <body>
 <canvas id="grain" aria-hidden="true"></canvas>
-<div id="flash"></div><div id="cats" aria-hidden="true"></div>
+<canvas id="space-dust" aria-hidden="true" hidden></canvas>
+<canvas id="space-scene" aria-hidden="true" hidden></canvas>
+<div id="space-flash" aria-hidden="true"></div>
+<div id="flash" aria-hidden="true"></div><div id="cats" aria-hidden="true"></div>
 <main>
 <article>
 <h1 data-text="ForTwo" aria-label="ForTwo">ForTwo</h1>
@@ -138,7 +148,6 @@ h1.torn > span { visibility:hidden }
 </dialog>
 <script>
 const SPACE_SECTION = { start: 112, end: 133.00 };
-const BACKGROUND_BEATS_END = 175.5;
 const audio = new Audio(embeddedTrack());
 const FINAL_GLITCH_SECTION = { start: 192, end: audio.duration || 215 };
 audio.addEventListener('loadedmetadata',()=>{
@@ -151,7 +160,7 @@ const touchScreen = matchMedia('(pointer: coarse)').matches;
 const navigation = document.querySelector('nav');
 dialog.showModal();
 
-const grain = $('grain').getContext('2d');
+const grain = $('grain').getContext('2d'), flash = $('flash'), screenFlash=$('space-flash');
 const tileWidth = 431, tileHeight = 337;
 const noisePatterns = Array.from({length:7},(_,level)=>{
   const tile = document.createElement('canvas');
@@ -170,10 +179,30 @@ const noisePatterns = Array.from({length:7},(_,level)=>{
   ink.putImageData(pixels,0,0);
   return grain.createPattern(tile,'repeat');
 });
-let nextNoise = 0, kick = 0, spaceBlend = 0;
+let nextNoise = 0, beatPulse = 0, beatStamp = -1, spaceBlend = 0;
+let interference, interferenceStamp = -1, backgroundFlash, lastBackgroundFlash = -5;
+let textArea;
+function measureTextArea() {
+  const heading=title.getBoundingClientRect(), detail=description.getBoundingClientRect();
+  textArea={
+    left:Math.min(heading.left,detail.left)-9,
+    right:Math.max(heading.right,detail.right)+9,
+    top:heading.top-9,
+    bottom:detail.bottom+9
+  };
+}
+function lightAt(x,y) {
+  if(!textArea) return 1;
+  const dx=Math.max(textArea.left-x,x-textArea.right,0);
+  const dy=Math.max(textArea.top-y,y-textArea.bottom,0);
+  return .37+.63*smoothstep((dx+dy)/63);
+}
 function resize() {
   grain.canvas.width = Math.max(1,innerWidth);
   grain.canvas.height = Math.max(1,innerHeight);
+  measureTextArea();
+  solidSpace=false;
+  interferenceStamp = -1;
   nextNoise = 0;
   queueFrame();
 }
@@ -181,7 +210,7 @@ function skyLayer(count,near){
   return Array.from({length:count},()=>({
     u:Math.random(),v:Math.random(),phase:Math.random()*Math.PI*2,
     speed:(near?3.2:.65)*(.65+Math.random()*.65),
-    size:near?1.1+Math.random()*1.35:.45+Math.random()*.8
+    size:near ? .77+Math.random()**1.55*1.93 : .37+Math.random()**1.65*1.17
   }));
 }
 const dust=skyLayer(4000,false), foreground=skyLayer(240,true);
@@ -195,55 +224,509 @@ halo.addColorStop(.4,'#bed8ff22');
 halo.addColorStop(1,'#bed8ff00');
 brush.fillStyle=halo;
 brush.fillRect(0,0,64,64);
-function cosmos(w,h){
-  const t=music.currentTime-SPACE_SECTION.start;
-  grain.globalAlpha=spaceBlend;
-  grain.fillStyle='#010206';
-  grain.fillRect(0,0,w,h);
-  for(const layer of [dust,foreground]){
-    const near=layer===foreground;
-    const count=Math.min(layer.length,Math.ceil(w*h/(near?15500:580)));
-    grain.fillStyle=near?'#f5f8ff':'#c1d3ef';
-    for(let i=0;i<count;i++){
-      const {u,v,phase,speed,size}=layer[i];
-      const x=(u*w+t*speed)%w, y=(v*h+h-t*speed*.42)%h;
-      grain.globalAlpha=spaceBlend*(near ? .82:.43)*(1+.2*Math.sin(phase+t*(.48+speed*.16)));
-      if(near) grain.drawImage(glow,x-5*size,y-5*size,10*size,10*size);
-      grain.fillRect(x-size/2,y-size/2,size,size);
+const stellarCues=[
+  {onset:128.025,burst:true,accent:true,u:.15,v:.14,size:1.05,horizonScale:0.72},
+  {onset:128.525,u:.81,v:.12,size:1.02,horizonScale:1.24},
+  {onset:129.245,burst:true,u:.37,v:.79,size:1.06,horizonScale:0.96},
+  {onset:129.708,u:.87,v:.47,size:.98,horizonScale:0.66},
+  {onset:130.158,u:.12,v:.66,size:1.10,horizonScale:1.12},
+  {onset:130.598,burst:true,u:.60,v:.19,size:.95,horizonScale:0.84},
+  {onset:131.028,u:.09,v:.40,size:.98,horizonScale:1.20},
+  {onset:131.442,burst:true,accent:true,u:.82,v:.76,size:1.13,horizonScale:0.78},
+  {onset:131.845,u:.37,v:.24,size:.95,horizonScale:0.98},
+  {onset:132.242,u:.65,v:.39,size:1.04,horizonScale:0.67},
+  {onset:132.630,u:.27,v:.49,size:.94,horizonScale:1.14},
+  {onset:133.002,burst:true,accent:true,u:.60,v:.65,size:1.10,horizonScale:0.88}
+];
+const TAU=Math.PI*2;
+const chargeDuration=star=>star.accent ? .82 : star.burst ? .68 : .64;
+const cloudPalettes=[
+  {glow:'#83b7fb',points:['#b1dbff','#85c0fc','#a8caff']},
+  {glow:'#e8a26a',points:['#ffddaa','#efb47c','#ffd4a2']},
+  {glow:'#ac8aef',points:['#d6baff','#b195ef','#e2ceff']},
+  {glow:'#68cbbb',points:['#a0eee1','#79d8c4','#b3f5e9']}
+];
+for(const [i,star] of stellarCues.entries()){
+  Object.assign(foreground[i],{speed:.48+.12*(i%4),size:1.12+star.size*star.horizonScale});
+  if(!star.burst) continue;
+  star.cloud=Array.from({length:96},(_,index)=>{
+    const angle=TAU*(index+Math.random()*.9)/96;
+    const clump=.73+.20*Math.sin(angle*3+i*2)+.07*Math.cos(angle*5-i);
+    return {
+      angle,
+      spread:.53+Math.random()*.73,
+      twist:(i%2===0?.22:-.22)+(Math.random()-.5)*.40,
+      size:.55+Math.random()**2*2.6,
+      light:(.38+Math.random()*.58)*clump,
+      colorIndex:index%3,
+      tintAt:.10+Math.random()*.20,
+      haze:index%4===0
+    };
+  }).sort((a,b)=>a.colorIndex-b.colorIndex);
+}
+function nextVariant(palette,count) {
+  if(!palette.remaining.length) palette.remaining.push(...Array(count).keys());
+  const candidates=palette.remaining.filter(style=>style!==palette.previous);
+  const choices=candidates.length ? candidates : palette.remaining;
+  const style=choices[Math.floor(Math.random()*choices.length)];
+  palette.remaining.splice(palette.remaining.indexOf(style),1);
+  palette.previous=style;
+  return style;
+}
+function prepareStellarScene() {
+  const positions=stellarCues.map(({u,v})=>({u,v}));
+  const distance=(a,b)=>Math.hypot(a.u-b.u,a.v-b.v);
+  for(const [i,{u,v}] of positions.entries()){
+    for(let attempt=0;attempt<18;attempt++){
+      const candidate={
+        u:Math.max(.085,Math.min(.87,u+random(-.075,.075))),
+        v:Math.max(.09,Math.min(.84,v+random(-.086,.086)))
+      };
+      if(positions.every((other,j)=>j===i || distance(other,candidate)>=.19)){
+        positions[i]=candidate;
+        break;
+      }
     }
   }
-  grain.globalAlpha=1;
+  const holeColors={remaining:[],previous:-1}, burstColors={remaining:[],previous:-1};
+  let previous;
+  for(const [i,star] of stellarCues.entries()){
+    const distant=previous ? positions.filter(position=>distance(previous,position)>=.42) : positions;
+    const choices=distant.length ? distant : positions;
+    const position=choices[Math.floor(Math.random()*choices.length)];
+    positions.splice(positions.indexOf(position),1);
+    Object.assign(foreground[i],position);
+    previous=position;
+    star.style=nextVariant(star.burst ? burstColors : holeColors,cloudPalettes.length);
+    star.heading=Math.random()*TAU;
+    star.bend=Math.random()<.5 ? -1 : 1;
+  }
+}
+function radialSprite(stops){
+  const tile=document.createElement('canvas');
+  tile.width=tile.height=128;
+  const brush=tile.getContext('2d');
+  const gradient=brush.createRadialGradient(64,64,0,64,64,64);
+  for(const [offset,color] of stops)gradient.addColorStop(offset,color);
+  brush.fillStyle=gradient;
+  brush.fillRect(0,0,128,128);
+  return tile;
+}
+const collapseLight=radialSprite([
+  [0,'#fff'],[.20,'#fff'],[.38,'#f7fbffda'],[.62,'#a6ccff65'],
+  [.83,'#8db5ff23'],[1,'#8db5ff00']
+]);
+const nebulaLights=cloudPalettes.map(({glow})=>radialSprite([
+  [0,'#edf6ffe8'],[.24,glow+'ab'],[.54,glow+'57'],
+  [.80,glow+'17'],[1,glow+'00']
+]));
+const glowAtlases=new Map();
+function cacheGlowSizes(sprite,minimum,maximum){
+  const area=document.createElement('canvas');
+  const sizes=new Map();
+  area.width=256;
+  let x=0,y=0,row=0;
+  for(let size=minimum;size<=maximum;size+=2){
+    if(x+size>area.width){x=0;y+=row;row=0}
+    sizes.set(size,{x,y});
+    x+=size;
+    row=Math.max(row,size);
+  }
+  area.height=y+row;
+  const brush=area.getContext('2d');
+  for(const [size,offset] of sizes)brush.drawImage(sprite,offset.x,offset.y,size,size);
+  glowAtlases.set(sprite,{area,sizes});
+}
+function drawGlow(context,sprite,x,y,diameter){
+  const atlas=touchScreen ? glowAtlases.get(sprite) : null;
+  const size=Math.round(diameter*.5)*2;
+  const offset=atlas?.sizes.get(size);
+  if(offset)context.drawImage(atlas.area,offset.x,offset.y,size,size,x-size/2,y-size/2,size,size);
+  else context.drawImage(sprite,x-diameter/2,y-diameter/2,diameter,diameter);
+}
+const horizonTextureRadius=23;
+const amberRing={tilt:-.47,width:1.90,height:.62};
+const horizonSpin=[1.27,0,1.56,-1.08];
+const amberStreams=[
+  {scale:.88,speed:3.35,phase:.30},
+  {scale:1,speed:2.52,phase:1.64}
+];
+const horizonTextures=[
+  {
+    glow:'#77c7ff', rim:'#7cafd0', highlight:'#e1f8ff',
+    arcs:[{from:3.54,to:5.13,radius:1,width:.16}]
+  },
+  {
+    glow:'#ffae66', rim:'#d99861', highlight:'#ffe7a8',
+    arcs:[{from:4.12,to:5.08,radius:1,width:.10}]
+  },
+  {
+    glow:'#b084f6', rim:'#8c77bd', highlight:'#e8bbff',
+    arcs:[{from:.31,to:1.53,radius:1,width:.13},{from:2.92,to:4.35,radius:1.18,width:.085}]
+  },
+  {
+    glow:'#6ae1bf', rim:'#659f9f', highlight:'#b7ffe6',
+    arcs:[{from:5.45,to:6.42,radius:1,width:.11},{from:1.38,to:2.10,radius:1.06,width:.07}]
+  }
+].map(({glow,rim,highlight,arcs})=>{
+  const sprite=radialSprite([
+    [0,glow+'00'],[.26,glow+'00'],[.38,glow+'75'],
+    [.54,glow+'29'],[.79,glow+'09'],[1,glow+'00']
+  ]);
+  const brush=sprite.getContext('2d'), r=horizonTextureRadius;
+  brush.translate(64,64);
+  brush.lineCap='round';
+  brush.beginPath();
+  brush.arc(0,0,r,0,TAU);
+  brush.fillStyle='#000002';
+  brush.fill();
+  brush.strokeStyle=rim;
+  brush.lineWidth=r*.075;
+  brush.stroke();
+  brush.strokeStyle=highlight;
+  for(const {from,to,radius,width} of arcs){
+    brush.beginPath();
+    brush.arc(0,0,r*radius,from,to);
+    brush.lineWidth=r*width;
+    brush.stroke();
+  }
+  return sprite;
+});
+function stellarEventsAt(w,h,time,t){
+  const events=[];
+  for(const [i,star] of stellarCues.entries()){
+    const age=time-star.onset;
+    if(age<-.82) break;
+    const duration=chargeDuration(star);
+    if(age<-duration || (star.burst && age>=1.30)) continue;
+    const charge=age<0 ? clamp(1+age/duration) : 0;
+    const {u,v,speed}=foreground[i];
+    const size=Math.min(15,Math.min(w,h)*.027*star.size);
+    const x=(u*w+t*speed)%w, y=(v*h+h-t*speed*.42)%h;
+    const radius=star.burst ? 0 : Math.min(7.6,size*.44*star.horizonScale)*smoothstep((age-.02)/.16);
+    const inward=!star.burst && age<0 ? smoothstep((charge-.22)/.78) : 0;
+    const wake=star.burst ? 0 : smoothstep(age/.115)*(1-smoothstep((age-.19)/.42));
+    const reach=radius*5.1+size*(4.8*inward+6.2*wake);
+    events.push({
+      x,y,size,radius,age,charge,wake,reach,reachSquared:reach*reach,burst:star.burst,
+      basePull:radius*.53-size*inward*.98, wakePull:size*wake*1.44,
+      bend:star.bend, heading:star.heading, cosHeading:Math.cos(star.heading), sinHeading:Math.sin(star.heading),
+      accent:star.accent, style:star.style,
+      texture:horizonTextures[star.style], nebula:nebulaLights[star.style],cloud:star.cloud
+    });
+  }
+  return events;
+}
+function drawShockCloud(context,{x,y,size,age,cloud,nebula,accent,style}){
+  const progress=clamp((age-.028)/1.25);
+  if(progress<=0 || progress===1)return;
+  const expansion=.10+.90*(1-(1-progress)**2.45);
+  const radius=size*(accent?10.8:9.7)*expansion;
+  const fade=spaceBlend*smoothstep(progress/.075)*(1-progress)**.93*(accent?1:.90);
+  const colors=cloudPalettes[style].points;
+  let fill;
+  for(const particle of cloud){
+    const angle=particle.angle+progress*particle.twist;
+    const distance=radius*particle.spread;
+    const px=x+Math.cos(angle)*distance, py=y+Math.sin(angle)*distance;
+    const light=Math.min(1,fade*particle.light*1.45)*lightAt(px,py);
+    if(particle.haze){
+      const width=particle.size*(6+10*progress)+size*.73;
+      context.globalAlpha=light*.87;
+      drawGlow(context,nebula,px,py,width);
+    }
+    const dot=particle.size*(1.23-.65*progress);
+    context.globalAlpha=light;
+    const color=progress<particle.tintAt ? '#edf6ff' : colors[particle.colorIndex];
+    if(color!==fill){context.fillStyle=color;fill=color}
+    context.fillRect(px-dot/2,py-dot/2,dot,dot);
+  }
+}
+function drawChargingStar(context,{x,y,size,charge,heading,nebula,accent,burst}) {
+  const pulse=Math.sin(charge*TAU)**2;
+  const release=smoothstep((charge-.53)/.47);
+  const squeeze=burst ? 0 : release;
+  const swell=burst ? 1+.70*release : 1;
+  const onset=smoothstep(charge/.20);
+  const brightness=spaceBlend*lightAt(x,y)*(accent?1:.83)*(effects?1:.68);
+  const halo=size*(1.06+2.10*pulse*onset)*(1-.87*squeeze)*swell;
+  const core=size*(.16+.22*pulse)*(1-.68*squeeze)*swell;
+  context.globalAlpha=brightness*(.17+.60*pulse)*(.43+.57*onset);
+  context.drawImage(nebula,x-halo,y-halo,halo*2,halo*2);
+  const glowRadius=halo*.59;
+  context.globalAlpha=brightness*(.25+.63*pulse)*(.66+.34*onset);
+  context.drawImage(glow,x-glowRadius,y-glowRadius,glowRadius*2,glowRadius*2);
+  context.globalAlpha=brightness*(.77+.23*pulse);
+  context.fillStyle='#f5faff';
+  context.beginPath();
+  context.arc(x,y,core,0,TAU);
+  context.fill();
+  const reach=size*(1.9+.92*pulse)*(1-.88*squeeze)*swell;
+  for(let i=0;i<5;i++){
+    const angle=heading+i*2.399+charge*(.9+i*.06);
+    const distance=reach*(.71+i*.085);
+    const px=x+Math.cos(angle)*distance, py=y+Math.sin(angle)*distance;
+    const dot=1.1+pulse*.9;
+    context.globalAlpha=brightness*onset*(.47+.45*pulse)*(1-squeeze*.76);
+    context.fillRect(px-dot/2,py-dot/2,dot,dot);
+  }
+}
+function drawInfall(context,{x,y,size,age,heading,bend,style}) {
+  const progress=clamp(age/.31);
+  if(progress===1) return;
+  const radius=size*(.40+2.2*(1-smoothstep(progress)));
+  const fade=spaceBlend*lightAt(x,y)*(1-progress)**1.45;
+  context.strokeStyle=cloudPalettes[style].points[0];
+  context.lineCap='round';
+  for(let i=0;i<13;i++){
+    const angle=heading+i*2.399+bend*2.45*progress;
+    const distance=radius*(.72+(i%5)*.115);
+    context.globalAlpha=fade*(.39+(i%4)*.15);
+    context.lineWidth=.8+(i%3)*.24;
+    context.beginPath();
+    context.moveTo(x+Math.cos(angle)*distance,y+Math.sin(angle)*distance);
+    context.lineTo(x+Math.cos(angle+bend*.12)*distance*.72,
+                 y+Math.sin(angle+bend*.12)*distance*.72);
+    context.stroke();
+  }
+  if(age<.12){
+    const glowSize=size*(1.29-5.0*age);
+    context.globalAlpha=fade*(effects?.70:.30);
+    context.drawImage(glow,x-glowSize,y-glowSize,glowSize*2,glowSize*2);
+  }
+}
+function drawAmberDisk(context,radius,age,pulse,nearSide) {
+  const from=nearSide ? 0 : Math.PI;
+  const to=from+Math.PI;
+  context.lineCap='round';
+  for(const {scale,speed,phase} of amberStreams){
+    const major=radius*amberRing.width*scale;
+    const minor=radius*amberRing.height*scale;
+    context.beginPath();
+    context.ellipse(0,0,major,minor,0,from,to);
+    context.strokeStyle=nearSide ? '#f1af71' : '#bf8058';
+    context.globalAlpha=spaceBlend*(nearSide?.56:.37);
+    context.lineWidth=Math.max(.38,radius*.105);
+    context.stroke();
+    const light=(age*speed+phase)%TAU;
+    context.strokeStyle=nearSide ? '#fff0c2' : '#f5b779';
+    context.globalAlpha=spaceBlend*(nearSide?.87:.62)*(.70+.30*pulse);
+    context.lineWidth=Math.max(.51,radius*.17);
+    for(const offset of [-TAU,0,Math.PI-TAU,Math.PI]){
+      const head=light+offset;
+      const start=Math.max(from,head), end=Math.min(to,head+.57);
+      if(start>=end) continue;
+      context.beginPath();
+      context.ellipse(0,0,major,minor,0,start,end);
+      context.stroke();
+    }
+  }
+}
+function drawHorizon(context,{x,y,radius,age,heading,style,texture},pulse) {
+  const extent=radius*64/horizonTextureRadius;
+  const hasDisk=style===1;
+  const spin=horizonSpin[style];
+  context.save();
+  context.translate(x,y);
+  context.rotate(heading+age*spin);
+  if(hasDisk){
+    context.rotate(amberRing.tilt);
+    drawAmberDisk(context,radius,age,pulse,false);
+    context.rotate(-amberRing.tilt);
+  }
+  context.globalAlpha=spaceBlend;
+  context.drawImage(texture,-extent,-extent,extent*2,extent*2);
+  if(hasDisk){
+    context.rotate(amberRing.tilt);
+    drawAmberDisk(context,radius,age,pulse,true);
+  } else {
+    const glide=age*spin*1.9;
+    context.fillStyle=cloudPalettes[style].points[2];
+    for(let i=0;i<2;i++){
+      const angle=glide+i*Math.PI;
+      const px=Math.cos(angle)*radius*1.11;
+      const py=Math.sin(angle)*radius*1.11;
+      const shimmer=.46+.54*Math.sin(age*2.6+i*1.9)**2;
+      const dot=Math.min(1.60,.64+radius*.09+pulse*.34);
+      context.globalAlpha=spaceBlend*shimmer*(.52+.48*pulse);
+      context.beginPath();
+      context.arc(px,py,dot/2,0,TAU);
+      context.fill();
+    }
+  }
+  context.restore();
+}
+function drawStellarEvents(context,events,pulse){
+  context.globalCompositeOperation='screen';
+  for(const event of events){
+    if(event.age<0) drawChargingStar(context,event);
+    else if(event.burst) drawShockCloud(context,event);
+    else drawInfall(context,event);
+  }
+  context.globalCompositeOperation='source-over';
+  for(const event of events){
+    if(event.age<0) continue;
+    if(event.radius>.5) drawHorizon(context,event,pulse);
+    const {x,y,size,age,accent,burst}=event;
+    if(burst && age<.30){
+      const extent=size*((accent?11.5:9.4)+2.2*smoothstep(age/.18));
+      context.globalAlpha=spaceBlend*(accent?1:.91)*(effects?1:.18)*lightAt(x,y)*
+        Math.exp(-age*8.8)*(1-smoothstep((age-.14)/.16));
+      context.globalCompositeOperation='screen';
+      context.drawImage(collapseLight,x-extent,y-extent,extent*2,extent*2);
+      context.globalCompositeOperation='source-over';
+    }
+  }
+}
+const dustFrame=$('space-dust'), spaceFrame=$('space-scene');
+const dustInk=touchScreen ? dustFrame.getContext('2d') : null;
+const spaceInk=touchScreen ? spaceFrame.getContext('2d') : null;
+const mobileSpaceScale=.78;
+let movingDust=[], lastDustOpacity=-1, lastDustShift=-1, solidSpace=false;
+function drawSkyLayer(context,layer,w,h,t,time,lenses,brightness,blend=1){
+  const near=layer===foreground;
+  const ordinaryCount=Math.ceil(w*h/(near?11000:460));
+  const count=Math.min(layer.length,near?stellarCues.length+Math.max(32,ordinaryCount):ordinaryCount);
+  context.fillStyle=near?'#f5f8ff':'#c1d3ef';
+  for(let i=0;i<count;i++){
+    const {u,v,phase,speed,size}=layer[i];
+    const source=near && i<stellarCues.length ? stellarCues[i] : null;
+    if(source && time>=source.onset-chargeDuration(source)) continue;
+    let x=(u*w+t*speed)%w, y=(v*h+h-t*speed*.42)%h;
+    for(const hole of lenses){
+      const dx=x-hole.x, dy=y-hole.y;
+      if(Math.abs(dx)>=hole.reach || Math.abs(dy)>=hole.reach) continue;
+      const squared=dx*dx+dy*dy;
+      if(squared<.0225 || squared>=hole.reachSquared) continue;
+      const distance=Math.sqrt(squared);
+      const lens=smoothstep(1-distance/hole.reach);
+      const arc=.53+.47*(dx*hole.cosHeading+dy*hole.sinHeading)/distance;
+      const stretch=Math.max(hole.radius*1.06,distance+lens*(hole.basePull-hole.wakePull*arc))/distance;
+      const turn=lens*((hole.radius>0?.12:0)+hole.bend*hole.wake*(.22+.76*arc));
+      const cos=Math.cos(turn), sin=Math.sin(turn);
+      x=hole.x+(dx*cos-dy*sin)*stretch;
+      y=hole.y+(dx*sin+dy*cos)*stretch;
+    }
+    context.globalAlpha=blend*Math.min(1,brightness*(1+.18*Math.sin(phase+t*(.48+speed*.16))));
+    if(near) drawGlow(context,glow,x,y,10*size);
+    context.fillRect(x-size/2,y-size/2,size,size);
+  }
+}
+function drawMobileDust(w,h,t,opacity){
+  if(dustFrame.width!==w || dustFrame.height!==h || !movingDust.length){
+    dustFrame.width=w;
+    dustFrame.height=h;
+    const distant=[], count=Math.min(dust.length,Math.ceil(w*h/460));
+    movingDust=[];
+    for(let i=0;i<count;i++){
+      const star=dust[i];
+      const layer=star.size>1.18 || i%11===0 ? movingDust : distant;
+      layer.push(star);
+    }
+    drawSkyLayer(dustInk,distant,w,h,0,0,[],.72);
+  }
+  const shift=Math.round(t*1.15)*.5;
+  if(shift!==lastDustShift){
+    dustFrame.style.transform='translate('+shift+'px,'+(-shift*.42)+'px) scale(1.025)';
+    lastDustShift=shift;
+  }
+  if(opacity!==lastDustOpacity){
+    dustFrame.style.opacity=opacity;
+    lastDustOpacity=opacity;
+  }
+}
+function cosmos(w,h,pulse){
+  const time=music.currentTime;
+  const t=time-SPACE_SECTION.start;
+  const events=stellarEventsAt(w,h,time,t);
+  const lenses=events.filter(event=>event.reach>0);
+  const separate=Boolean(dustInk&&spaceInk);
+  const solid=spaceBlend===1;
+  if(!separate || !solid || !solidSpace){
+    grain.globalAlpha=spaceBlend;
+    grain.fillStyle='#010206';
+    grain.fillRect(0,0,w,h);
+    grain.globalAlpha=1;
+  }
+  solidSpace=separate&&solid;
+  let context=grain;
+  if(separate){
+    const width=Math.max(1,Math.round(w*mobileSpaceScale));
+    const height=Math.max(1,Math.round(h*mobileSpaceScale));
+    if(spaceFrame.width!==width || spaceFrame.height!==height){
+      spaceFrame.width=width;
+      spaceFrame.height=height;
+      spaceInk.setTransform(width/w,0,0,height/h,0,0);
+    }
+    if(spaceFrame.hidden){
+      dustFrame.hidden=false;
+      spaceFrame.hidden=false;
+      if(!glowAtlases.size){
+        cacheGlowSizes(glow,6,30);
+        for(const sprite of nebulaLights)cacheGlowSizes(sprite,6,60);
+      }
+    }
+    drawMobileDust(w,h,t,spaceBlend*(.42+.25*pulse)/.72);
+    context=spaceInk;
+    context.clearRect(0,0,w,h);
+  }
+  drawSkyLayer(context,separate?movingDust:dust,w,h,t,time,lenses,.42+.25*pulse,spaceBlend);
+  drawSkyLayer(context,foreground,w,h,t,time,lenses,.78+.18*pulse,spaceBlend);
+  drawStellarEvents(context,events,pulse);
+  context.globalAlpha=1;
 }
 function drawBackground(now) {
   if (now < nextNoise) return;
-  const power = music.paused ? 0 : Math.min(1,strength**1.45 + kick)*(effects?1:.18);
-  nextNoise = now + (!music.paused && spaceBlend>0 ? 16 : 70-49*power);
+  const playing = !music.paused;
+  const sensitivity = effects ? 1 : .16;
+  const pulse = playing ? beatPulse*sensitivity : 0;
+  const power = playing ? clamp(.68*strength**1.35*sensitivity + .86*pulse) : 0;
+  nextNoise = now + (playing && spaceBlend>0 ? 16 : 70-49*power);
   const w=grain.canvas.width, h=grain.canvas.height;
-  if(spaceBlend===1){ cosmos(w,h); return }
+  if(spaceBlend===1){ cosmos(w,h,pulse); return }
+  if(spaceBlend===0 && !spaceFrame.hidden){
+    dustFrame.hidden=true;
+    spaceFrame.hidden=true;
+    solidSpace=false;
+  }
   grain.clearRect(0,0,w,h);
   grain.globalAlpha=.19+.31*power;
-  grain.fillStyle = noisePatterns[Math.round(6*power)];
-  const x = Math.floor(Math.random()*tileWidth), y = Math.floor(Math.random()*tileHeight);
+  grain.fillStyle=noisePatterns[Math.round(6*power)];
+  const x=Math.floor(Math.random()*tileWidth), y=Math.floor(Math.random()*tileHeight);
   grain.save();
   grain.translate(-x,-y);
   grain.fillRect(x,y,w,h);
   grain.restore();
 
-  if (power>.44 && Math.random()<.17*power) {
-    const row = Math.floor(Math.random()*h);
-    grain.fillStyle = '#ffffff55';
-    grain.fillRect(0,row,w,1);
-    for (let i=0;i<90;i++) {
-      grain.fillRect(Math.random()*w,row+Math.floor(Math.random()*7),Math.random()*46,1);
+  if(pulse>.27){
+    if(interferenceStamp!==beatStamp){
+      interferenceStamp=beatStamp;
+      interference=new Path2D();
+      const row=Math.floor(Math.random()*h);
+      interference.rect(0,row,w,1);
+      for(let i=0;i<90;i++){
+        interference.rect(Math.random()*w,row+Math.floor(Math.random()*7),Math.random()*46,1);
+      }
     }
+    grain.globalAlpha=.49*smoothstep((pulse-.27)/.55);
+    grain.fillStyle='#fff';
+    grain.fill(interference);
   }
   grain.globalAlpha=1;
-  if(spaceBlend>0) cosmos(w,h);
-  kick *= .65;
+  if(spaceBlend>0) cosmos(w,h,pulse);
 }
 
 const music = audio;
 music.loop = true;
+let previousPlayhead=0;
+music.addEventListener('timeupdate',()=>{
+  const t=music.currentTime;
+  if(t<1.2 && previousPlayhead>music.duration-1.2){
+    prepareStellarScene();
+    prepareCatLooks();
+  }
+  previousPlayhead=t;
+});
 let ctx, analyser, gain, wave, effects = false;
 function volume() {
   const level = Number($('volume').value);
@@ -271,6 +754,7 @@ $('play').onclick = () => music.paused ? start() : music.pause();
 music.onplay = music.onpause = () => {
   $('symbol').setAttribute('d', music.paused ? 'M3 1L15 8 3 15Z' : 'M3 1H7V15H3Z M10 1H14V15H10Z');
   $('play').ariaLabel = $('play').title = music.paused ? 'Play' : 'Pause';
+  if(music.paused) backgroundFlash?.cancel();
   nextNoise = 0;
   queueFrame();
 };
@@ -290,16 +774,94 @@ const sections = [
   [106.6,.16], [111.99,.86], [128,1], [133,.94], [145.7,.82],
   [154.99,.17], [166.58,.78], [178.18,.94], [184.5,1], [193.6,.08]
 ];
-const attacks = [10.67, 11.0, 11.26, 11.5, 11.76, 12.0, 12.34, 12.84, 13.09, 13.34, 13.67, 14.17, 14.43, 14.67, 15.0, 15.34, 15.67, 16.0, 16.33, 16.59, 16.83, 17.09, 17.34, 17.67, 18.34, 18.67, 19.0, 19.26, 19.5, 20.06, 20.56, 20.84, 21.11, 21.37, 21.67, 22.17, 22.67, 23.0, 23.67, 24.34, 24.84, 25.43, 25.67, 26.0, 26.34, 26.67, 27.0, 27.5, 28.07, 28.34, 29.01, 29.34, 29.67, 30.17, 31.0, 31.31, 31.67, 32.07, 32.34, 32.86, 33.37, 33.67, 34.2, 34.73, 35.0, 35.5, 35.84, 36.34, 36.58, 37.0, 37.4, 37.67, 38.17, 38.73, 39.0, 39.67, 40.04, 40.34, 40.84, 41.17, 41.89, 42.17, 42.67, 43.0, 43.5, 44.04, 44.34, 44.87, 45.34, 45.67, 46.17, 46.51, 47.0, 47.31, 47.67, 48.01, 48.34, 48.84, 49.34, 49.67, 50.34, 50.67, 51.0, 51.5, 52.06, 52.34, 53.0, 53.34, 53.67, 54.2, 54.73, 55.0, 55.54, 56.04, 56.34, 56.84, 57.34, 57.67, 58.34, 58.67, 59.0, 59.5, 60.04, 60.34, 60.87, 61.17, 62.35, 62.69, 63.02, 64.0, 64.34, 64.84, 65.34, 65.67, 66.01, 66.34, 66.73, 67.0, 67.5, 68.01, 68.56, 69.0, 69.34, 69.67, 70.17, 70.67, 71.0, 71.67, 72.06, 72.34, 72.84, 73.4, 73.67, 74.34, 74.67, 75.0, 75.5, 76.04, 76.34, 76.87, 77.37, 77.67, 78.17, 78.51, 78.75, 79.0, 79.26, 79.67, 80.34, 80.84, 81.34, 81.67, 82.2, 82.73, 83.0, 83.5, 83.84, 84.09, 84.33, 84.57, 85.0, 85.34, 85.67, 86.17, 86.67, 87.0, 87.67, 88.0, 88.34, 88.84, 89.17, 89.43, 89.67, 90.0, 90.34, 90.67, 91.0, 91.5, 91.84, 92.34, 93.01, 93.34, 93.67, 94.17, 94.51, 95.0, 95.31, 95.67, 96.01, 96.34, 96.84, 97.4, 97.67, 98.2, 98.73, 99.0, 99.5, 99.84, 100.34, 101.0, 101.34, 101.67, 102.17, 102.71, 103.0, 103.54, 104.04, 104.33, 104.84, 105.34, 105.67, 106.34, 106.6, 107.67, 110.82, 111.18, 111.57, 111.99, 112.27, 112.53, 112.77, 113.03, 113.27, 113.52, 113.77, 114.03, 114.27, 114.53, 114.77, 115.03, 115.27, 115.52, 115.77, 116.02, 116.27, 116.53, 116.77, 117.03, 117.27, 117.52, 117.77, 118.03, 118.27, 118.53, 118.77, 119.03, 119.27, 119.52, 119.77, 120.02, 120.27, 120.53, 120.77, 121.03, 121.27, 121.52, 121.77, 122.03, 122.27, 122.53, 122.77, 123.03, 123.27, 123.52, 123.77, 124.02, 124.27, 124.53, 124.77, 125.03, 125.27, 125.52, 125.77, 126.03, 126.27, 126.53, 126.77, 127.03, 127.27, 127.52, 127.77, 128.02, 128.27, 128.53, 128.77, 129.01, 129.25, 129.71, 130.16, 130.6, 131.23, 131.54, 131.85, 132.25, 132.63, 133.0, 133.37, 133.9, 134.76, 135.09, 135.42, 135.75, 136.17, 136.41, 136.75, 137.08, 137.46, 137.74, 138.3, 138.78, 139.07, 139.4, 139.73, 140.12, 140.39, 140.73, 141.06, 141.45, 141.72, 142.05, 142.39, 142.88, 143.22, 143.6, 144.09, 144.93, 145.37, 145.7, 146.25, 146.75, 147.02, 147.58, 148.07, 148.35, 148.9, 149.41, 149.68, 150.23, 150.73, 151.0, 151.55, 152.06, 152.33, 152.88, 153.95, 154.32, 154.99, 155.94, 156.47, 156.97, 157.31, 157.71, 158.3, 158.63, 159.13, 159.62, 159.96, 160.29, 160.95, 161.28, 161.78, 162.28, 162.61, 162.99, 163.6, 163.93, 164.43, 164.93, 165.26, 165.6, 166.58, 166.91, 167.24, 167.58, 167.91, 168.24, 168.57, 168.9, 169.23, 169.56, 169.9, 170.23, 170.56, 170.89, 171.23, 171.56, 171.89, 172.22, 172.55, 172.88, 173.21, 173.54, 173.88, 174.2, 174.54, 174.87, 175.2, 175.53, 175.86, 176.2, 176.53, 176.86, 177.19, 177.86, 178.19, 178.53, 178.85, 179.18, 179.42, 179.69, 180.01, 180.52, 180.84, 181.17, 181.51, 181.84, 182.16, 182.56, 183.16, 183.49, 183.82, 184.15, 184.48, 185.14, 185.81, 186.14, 186.48, 186.81, 187.14, 187.8, 188.46, 188.79, 189.12, 189.45, 189.79, 190.45, 191.11, 191.44, 191.78, 192.11, 192.44, 192.68, 192.94, 193.6, 194.1, 194.43, 194.92, 195.42, 195.75, 196.25, 196.75];
+const BACKGROUND_BEATS = [
+  [11,.05], [11.5,.08], [12.34,.07], [13.67,.05], [14.17,.10], [15,.08], [15.67,.06], [16.33,.05],
+  [16.83,.09], [17.67,.05], [19,.05], [19.5,.10], [20.06,.80], [20.56,.70], [20.84,.16], [21.11,.16],
+  [21.37,.78], [21.67,.33], [22.17,.65], [22.67,.60], [23,.28], [23.67,.30], [24.34,.34], [24.84,.64],
+  [25.43,.48], [25.67,.42], [26,.35], [26.34,.27], [26.67,.50], [27,.34], [27.5,.63], [28.07,.49],
+  [28.34,.30], [29.01,.33], [29.34,.59], [29.67,.33], [30.17,.57], [31,.41], [31.31,.44], [31.67,.34],
+  [32.07,.46], [32.34,.20], [32.86,.77], [33.37,.70], [33.67,.17], [34.2,.76], [34.73,.65], [35,.37],
+  [35.5,.61], [35.84,.23], [36.34,.33], [36.58,.46], [37,.25], [37.4,.50], [37.67,.20], [38.17,.77],
+  [38.73,.69], [39,.20], [39.67,.22], [40.04,.75], [40.34,.33], [40.84,.69], [41.17,.25], [41.89,.70],
+  [42.17,.17], [42.67,.75], [43,.36], [43.5,.65], [44.04,.56], [44.34,.32], [44.87,.65], [45.34,.57],
+  [45.67,.35], [46.17,.67], [46.51,.30], [47,.40], [47.31,.45], [47.67,.30], [48.01,.50], [48.34,.35],
+  [48.84,.69], [49.34,.59], [49.67,.25], [50.34,.29], [50.67,.58], [51,.35], [51.5,.65], [52.06,.53],
+  [52.34,.39], [53,.33], [53.34,.49], [53.67,.21], [54.2,.76], [54.73,.62], [55,.21], [55.54,.76],
+  [56.04,.74], [56.34,.34], [56.84,.71], [57.34,.54], [57.67,.35], [58.34,.29], [58.67,.56], [59,.23],
+  [59.5,.73], [60.04,.67], [60.34,.19], [60.87,.85], [61.17,.06], [64,.80], [64.34,.34], [64.84,.69],
+  [65.34,.60], [65.67,.27], [66.01,.30], [66.34,.30], [66.73,.63], [67,.33], [67.5,.60], [68.01,.55],
+  [68.56,.51], [69,.35], [69.34,.50], [69.67,.30], [70.17,.64], [70.67,.60], [71,.26], [71.67,.27],
+  [72.06,.57], [72.34,.36], [72.84,.66], [73.4,.65], [73.67,.42], [74.34,.33], [74.67,.52], [75,.17],
+  [75.5,.72], [76.04,.66], [76.34,.18], [76.87,.79], [77.37,.70], [77.67,.34], [78.17,.64], [78.51,.24],
+  [78.75,.49], [79,.34], [79.26,.46], [79.67,.31], [80.34,.18], [80.84,.77], [81.34,.70], [81.67,.21],
+  [82.2,.77], [82.73,.71], [83,.31], [83.5,.65], [83.84,.23], [84.09,.46], [84.33,.37], [84.57,.54],
+  [85,.27], [85.34,.54], [85.67,.32], [86.17,.65], [86.67,.59], [87,.31], [87.67,.28], [88,.58],
+  [88.34,.34], [88.84,.63], [89.17,.28], [89.43,.54], [89.67,.47], [90,.38], [90.34,.32], [90.67,.51],
+  [91,.34], [91.5,.62], [91.84,.26], [92.34,.32], [93.01,.28], [93.34,.60], [93.67,.35], [94.17,.62],
+  [94.51,.24], [95,.36], [95.31,.42], [95.67,.27], [96.01,.49], [96.34,.18], [96.84,.73], [97.4,.61],
+  [97.67,.17], [98.2,.78], [98.73,.65], [99,.33], [99.5,.64], [99.84,.24], [100.34,.38], [101,.26],
+  [101.34,.61], [101.67,.20], [102.17,.74], [102.71,.70], [103,.16], [103.54,.76], [104.04,.74], [104.33,.35],
+  [104.84,.69], [105.34,.54], [105.67,.34], [106.34,.24], [106.6,.26], [112.27,1.00], [112.53,.60], [112.77,.64],
+  [113.03,.60], [113.27,.67], [113.52,.59], [113.77,.65], [114.03,.61], [114.27,.66], [114.53,.56], [114.77,.65],
+  [115.03,.57], [115.27,.66], [115.52,.55], [115.77,.67], [116.02,.56], [116.27,.72], [116.53,.61], [116.77,.67],
+  [117.03,.60], [117.27,.67], [117.52,.56], [117.77,.65], [118.03,.60], [118.27,.68], [118.53,.57], [118.77,.64],
+  [119.03,.62], [119.27,.67], [119.52,.58], [119.77,.68], [120.02,.60], [120.27,.76], [120.53,.63], [120.77,.65],
+  [121.03,.61], [121.27,.69], [121.52,.60], [121.77,.66], [122.03,.61], [122.27,.67], [122.53,.57], [122.77,.65],
+  [123.03,.57], [123.27,.67], [123.52,.56], [123.77,.67], [124.02,.56], [124.27,.72], [124.53,.62], [124.77,.67],
+  [125.03,.61], [125.27,.67], [125.52,.57], [125.77,.65], [126.03,.61], [126.27,.69], [126.53,.56], [126.77,.64],
+  [127.03,.62], [127.27,.68], [127.52,.58], [127.77,.68], [128.02,.61], [128.27,.54], [128.53,.53], [128.77,.52],
+  [129.01,.55], [129.25,.52], [129.71,.58], [130.16,.58], [130.6,.57], [131.23,.52], [131.54,.71], [131.85,.55],
+  [132.25,.59], [132.63,.57], [133,.59], [133.37,.50], [133.9,.24], [134.76,1.00], [135.09,.43], [135.42,.30],
+  [135.75,.56], [136.17,.85], [136.41,.41], [136.75,.32], [137.08,.51], [137.46,.86], [137.74,.37], [138.3,.89],
+  [138.78,.95], [139.07,.36], [139.4,.23], [139.73,.61], [140.12,.96], [140.39,.43], [140.73,.32], [141.06,.49],
+  [141.45,.89], [141.72,.41], [142.05,.30], [142.39,.44], [142.88,.42], [143.22,.19], [143.6,.86], [144.09,.82],
+  [144.93,.85], [145.37,1.00], [145.7,.31], [146.25,.92], [146.75,.90], [147.02,.31], [147.58,.94], [148.07,.92],
+  [148.35,.32], [148.9,.93], [149.41,.89], [149.68,.34], [150.23,.94], [150.73,.86], [151,.29], [151.55,.93],
+  [152.06,.93], [152.33,.32], [152.88,.91], [153.95,.12], [154.32,.13], [154.99,.12], [155.94,.12], [156.47,.05],
+  [157.31,.14], [157.71,.08], [158.3,.06], [158.63,.17], [159.13,.03], [159.62,.07], [159.96,.16], [160.29,.13],
+  [160.95,.06], [161.28,.12], [162.28,.09], [162.61,.13], [162.99,.04], [163.6,.04], [163.93,.11], [164.43,.05],
+  [164.93,.06], [165.26,.16], [165.6,.13], [166.58,1.00], [166.91,.45], [167.24,.33], [167.58,.51], [167.91,.67],
+  [168.24,.55], [168.57,.30], [168.9,.47], [169.23,.78], [169.56,.52], [169.9,.34], [170.23,.52], [170.56,.70],
+  [170.89,.55], [171.23,.38], [171.56,.57], [171.89,.93], [172.22,.49], [172.55,.34], [172.88,.51], [173.21,.87],
+  [173.54,.54], [173.88,.31], [174.2,.47], [174.54,.80], [174.87,.49], [175.2,.34], [175.53,.46], [175.86,.35],
+  [176.2,.39], [176.86,.70], [177.19,.44], [177.86,.68], [178.19,.40], [178.53,.41], [178.85,.30], [179.18,.38],
+  [179.42,.57], [180.01,.63], [180.52,.44], [180.84,.47], [181.17,.78], [181.51,.27], [181.84,.37], [182.16,.51],
+  [182.56,.94], [183.16,.71], [183.49,.77], [183.82,.76], [184.15,.74], [184.48,.55], [185.14,1.00], [185.81,.59],
+  [186.14,.83], [186.48,.57], [186.81,.76], [187.14,.69], [187.8,.78], [188.46,.63], [188.79,.90], [189.12,.26],
+  [189.45,.93], [189.79,.56], [190.45,.88], [191.11,.60], [191.44,.91], [191.78,.32], [192.11,.87], [192.44,.58],
+  [192.68,.94], [192.94,.32], [193.6,.16], [194.1,.15], [194.43,.10], [194.92,.16], [195.42,.11], [195.75,.13],
+  [196.25,.15], [196.75,.18]
+];
 
 const cats = $('cats');
+const catEyes=[
+  'M32 43 l1 2 M65 40 l-1 3',
+  'M28.8 39.7 Q30.7 39.9 31.6 41.3 Q33.1 41.7 35.0 43.5 Q33.2 44.3 31.8 44.4 Q30.7 45.8 29.4 46.7  M70.0 40.0 Q68.3 39.7 67.0 41.0 Q65.2 41.4 63.9 42.6 Q65.0 44.2 66.7 44.2 Q67.6 45.3 68.8 46.2',
+  'M28.3 45.9 Q30.1 44.3 30.2 43.1 Q31.0 41.2 32.5 40.5 Q33.2 41.2 33.8 43.1 Q35.0 43.9 35.5 45.5  M62.3 45.0 Q63.4 43.9 64.2 41.9 Q65.6 41.3 66.0 39.8 Q67.5 40.5 67.7 42.3 Q69.0 43.3 69.2 44.8'
+];
+let catLooks=[];
+function prepareCatLooks() {
+  const palette={remaining:[],previous:-1};
+  catLooks=MEOW_TIMESTAMPS.map(()=>{
+    const primary=nextVariant(palette,catEyes.length);
+    const companion=(primary+1+Math.floor(Math.random()*(catEyes.length-1)))%catEyes.length;
+    return [primary,companion];
+  });
+}
 
 const stage = document.querySelector('article');
 const random = (a,b) => a+Math.random()*(b-a);
-function cat(side) {
+function catAppearanceAt(stamp) {
+  let seed=(Math.imul(Math.round(stamp*1000),1664525)+1013904223)>>>0;
+  return (min,max)=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return min+seed/4294967296*(max-min);
+  };
+}
+function cat(side,appearance,look) {
   const box = stage.getBoundingClientRect();
   const width = innerWidth, height = innerHeight;
-  const size = Math.min(random(64,105),width*.21,height*.19);
+  const size = Math.min(appearance(64,105),width*.21,height*.19);
   const node = document.createElementNS('http://www.w3.org/2000/svg','svg');
   const y = side ? random(Math.max(height-size-75,box.bottom+8),box.bottom+8)
                  : random(10,Math.max(10,box.top-size-12));
@@ -309,18 +871,19 @@ function cat(side) {
     x = side ? width-size-12 : 12;
     top = random(8,Math.max(8,height-size-65));
   }
-  node.style.cssText = 'width:'+size+'px;left:'+x+'px;top:'+top+'px;transform:rotate('+random(-18,18)+'deg)';
+  node.style.cssText = 'width:'+size+'px;height:'+size*.84+'px;left:'+x+'px;top:'+top+'px;transform:rotate('+appearance(-18,18)+'deg)';
   node.setAttribute('viewBox','0 0 100 84');
   node.innerHTML = `
     <g fill="none" stroke="#eaeaea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M16 44 Q12 26 18 6 L29 16 36 24 Q50 19 62 23 L80 4 Q86 17 82 39 C99 71 66 77 46 76 Q9 74 12 52 L17 40"/>
-      <path d="M21 23 L22 15 28 23 M71 22 L78 14 78 26 M32 43 l1 2 M65 40 l-1 3" stroke-width="3"/>
+      <path d="M21 23 L22 15 28 23 M71 22 L78 14 78 26" stroke-width="3"/>
+      <path d="${catEyes[look]}" stroke-width="${look===0?3:2.25}"/>
       <path d="M45 49 l5 2 4-4 M50 51 Q45 59 39 54 M50 51 Q55 59 61 52"/>
       <path class="jaw" d="M44 56 Q51 75 57 55"/>
       <path d="M26 52 L3 48 M26 57 L5 60 M27 62 L9 69 M74 49 L97 43 M75 55 L96 55 M73 60 L91 65"/>
     </g>`;
   cats.append(node);
-  const duration = random(1150,1490);
+  const duration = appearance(1150,1490);
   node.animate([{opacity:0},{opacity:.94,offset:effects ? .07 : .2},{opacity:.87,offset:.59},{opacity:0}],
     duration).onfinish = () => node.remove();
   const timing = {duration:340,iterations:3,easing:effects?'steps(4)':'ease-in-out',fill:'forwards'};
@@ -330,7 +893,7 @@ function cat(side) {
   node.firstElementChild.animate([{transform:'translate(0,0)'},{transform:'translate(1px,-1px)'},{transform:'translate(-1px,1px)'},{transform:'translate(0,0)'}],timing);
 }
 
-let lastTime=-1, lastFlash=-5, lastCut=-5, strength=0, bassMean=0;
+let lastTime=-1, lastFlash=-5, strength=0, bassMean=0;
 const title=document.querySelector('h1'), description=stage.querySelector('p');
 const letters=[...title.dataset.text].map(char=>{
   const span=document.createElement('span');
@@ -499,42 +1062,66 @@ function signal(){
   for(let i=0;i<wave.length;i++) sum+=wave[i]*wave[i];
   return [Math.sqrt(low),Math.sqrt(sum/wave.length)];
 }
+function backgroundBeatAt(time) {
+  let left=0, right=BACKGROUND_BEATS.length;
+  while(left<right){
+    const middle=(left+right)>>>1;
+    if(BACKGROUND_BEATS[middle][0]<=time) left=middle+1;
+    else right=middle;
+  }
+  let pulse=0, stamp=-1, weight=0;
+  for(let i=left-1;i>=0;i--){
+    const [onset,intensity]=BACKGROUND_BEATS[i];
+    const age=time-onset;
+    if(age>=.28) break;
+    const envelope=intensity**1.35*Math.exp(-age*(16-6*intensity))*(1-smoothstep((age-.19)/.09));
+    if(envelope>pulse){
+      pulse=envelope;
+      stamp=onset;
+      weight=intensity;
+    }
+  }
+  return {pulse,stamp,weight};
+}
 function visual() {
   const t = music.currentTime;
   const jump = t<lastTime || t-lastTime>.32;
   if (jump) {
     lastTime = t-.035;
-    lastFlash=lastCut=-5; bassMean=0; kick=0;
+    lastFlash=lastBackgroundFlash=-5;
+    backgroundFlash?.cancel();
+    interferenceStamp=-1;
+    bassMean=0; nextNoise=0;
     cats.replaceChildren();
   }
   const level = sections.findLast(s=>s[0]<=t)[1];
   const dt = Math.max(0,t-lastTime);
   orbit(t,dt,jump);
 
-  const [bass,rms]=signal();
+  const [bass,rms]=spaceBlend===1 ? [0,0] : signal();
   reactiveTitle(t,rms,bass,jump);
-  const peak=bass>Math.max(.065,bassMean*1.17);
+  const {pulse,stamp,weight}=backgroundBeatAt(t);
+  if(pulse>.025 && pulse>beatPulse) nextNoise=0;
+  beatPulse=pulse;
+  beatStamp=stamp;
+  if(effects && !jump && spaceBlend<.1 && stamp>lastTime && t-stamp<.085 &&
+     weight>=.94 && stamp-lastBackgroundFlash>2.2){
+    lastBackgroundFlash=stamp;
+    backgroundFlash=flash.animate([{opacity:0},{opacity:.50*weight,offset:.18},{opacity:0}],105);
+  }
   bassMean+=(bass-bassMean)*(1-Math.exp(-dt*4));
   const energy=clamp(.56*rms/.39+.44*bass/.23);
   const target=level*(.23+.87*energy)*(1-spaceBlend);
   strength+=(target-strength)*(jump?1:1-Math.exp(-dt*(effects?14:4)));
-  for (const stamp of MEOW_TIMESTAMPS) {
-    if (stamp>lastTime && stamp<=t) {
-      const side = Math.random()<.5;
-      cat(side);
-      if (Math.random()<.28) cat(!side);
-    }
-  }
-  const hard=level>.6 && energy>.38;
-  const interval=hard ? .46-.28*strength:3.8-1.8*strength;
-  if(t<BACKGROUND_BEATS_END && effects && !jump && !spaceBlend && rms>.018){
-    if(t-lastCut>interval && (peak || (!hard && t-lastCut>4) || attacks.find(a=>a>lastTime)<=t)){
-      lastCut=t;
-      kick=hard ? .32*energy:.025;
-    }
-    if(hard && peak && t-lastFlash>2.2){
-      lastFlash=t;
-      $('flash').animate([{opacity:0},{opacity:.55,offset:.18},{opacity:0}],105);
+  for(let i=0;i<MEOW_TIMESTAMPS.length;i++){
+    const stamp=MEOW_TIMESTAMPS[i];
+    if(stamp>t) break;
+    if(stamp>lastTime){
+      const appearance=catAppearanceAt(stamp);
+      const side=Math.random()<.5;
+      const [primary,companion]=catLooks[i];
+      cat(side,appearance,primary);
+      if(Math.random()<.28) cat(!side,appearance,companion);
     }
   }
   if(!touchScreen){
@@ -552,6 +1139,26 @@ function queueFrame() {
   clearTimeout(idleTimer);
   if(!frameId && !document.hidden) frameId=requestAnimationFrame(draw);
 }
+let lastScreenFlash=0;
+function drawScreenFlash() {
+  let opacity=0;
+  if(effects && !music.paused){
+    const time=music.currentTime;
+    for(let i=stellarCues.length-1;i>=0;i--){
+      const star=stellarCues[i], age=time-star.onset;
+      if(age<0) continue;
+      if(star.accent && age<.19){
+        const peak=.21+.080*star.size;
+        opacity=peak*Math.exp(-age*13)*(1-smoothstep((age-.065)/.125));
+      }
+      break;
+    }
+  }
+  if(opacity!==lastScreenFlash){
+    screenFlash.style.opacity=opacity;
+    lastScreenFlash=opacity;
+  }
+}
 function draw(now) {
   frameId=0;
   const active = Boolean(analyser) && !music.paused;
@@ -560,6 +1167,7 @@ function draw(now) {
     visual();
   }
   drawBackground(now);
+  drawScreenFlash();
   if(active || scopeActive!==active) drawScope(active);
   scopeActive=active;
   if(active) queueFrame();
@@ -584,6 +1192,9 @@ function drawScope(active) {
 }
 addEventListener('resize',resize);
 document.addEventListener('visibilitychange',queueFrame);
+document.fonts.ready.then(measureTextArea);
+prepareStellarScene();
+prepareCatLooks();
 resize();
 function enter(on) {
   effects = on;
