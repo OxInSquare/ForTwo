@@ -152,12 +152,13 @@ const navigation = document.querySelector('nav');
 dialog.showModal();
 
 const grain = $('grain').getContext('2d');
-const tileSize = 128;
+const tileWidth = 431, tileHeight = 337;
 const noisePatterns = Array.from({length:7},(_,level)=>{
   const tile = document.createElement('canvas');
-  tile.width = tile.height = tileSize;
+  tile.width = tileWidth;
+  tile.height = tileHeight;
   const ink = tile.getContext('2d');
-  const pixels = ink.createImageData(tileSize,tileSize);
+  const pixels = ink.createImageData(tileWidth,tileHeight);
   const data = new Uint32Array(pixels.data.buffer);
   const power = level/6;
   const amplitude = 42+145*power;
@@ -171,9 +172,8 @@ const noisePatterns = Array.from({length:7},(_,level)=>{
 });
 let nextNoise = 0, kick = 0, spaceBlend = 0;
 function resize() {
-  const scale = touchScreen ? .7 : 1;
-  grain.canvas.width = Math.max(1,Math.round(innerWidth*scale));
-  grain.canvas.height = Math.max(1,Math.round(innerHeight*scale));
+  grain.canvas.width = Math.max(1,innerWidth);
+  grain.canvas.height = Math.max(1,innerHeight);
   nextNoise = 0;
   queueFrame();
 }
@@ -184,8 +184,7 @@ function skyLayer(count,near){
     size:near?1.1+Math.random()*1.35:.45+Math.random()*.8
   }));
 }
-const dust=skyLayer(touchScreen ? 900 : 4000,false);
-const foreground=skyLayer(touchScreen ? 48 : 240,true);
+const dust=skyLayer(4000,false), foreground=skyLayer(240,true);
 const glow=document.createElement('canvas');
 glow.width=glow.height=64;
 const brush=glow.getContext('2d');
@@ -218,13 +217,13 @@ function cosmos(w,h){
 function drawBackground(now) {
   if (now < nextNoise) return;
   const power = music.paused ? 0 : Math.min(1,strength**1.45 + kick)*(effects?1:.18);
-  nextNoise = now + (spaceBlend>0 ? 16 : 70-49*power);
+  nextNoise = now + (!music.paused && spaceBlend>0 ? 16 : 70-49*power);
   const w=grain.canvas.width, h=grain.canvas.height;
   if(spaceBlend===1){ cosmos(w,h); return }
   grain.clearRect(0,0,w,h);
   grain.globalAlpha=.19+.31*power;
   grain.fillStyle = noisePatterns[Math.round(6*power)];
-  const x = Math.floor(Math.random()*tileSize), y = Math.floor(Math.random()*tileSize);
+  const x = Math.floor(Math.random()*tileWidth), y = Math.floor(Math.random()*tileHeight);
   grain.save();
   grain.translate(-x,-y);
   grain.fillRect(x,y,w,h);
@@ -548,18 +547,27 @@ function visual() {
 const pen = $('scope').getContext('2d');
 const scopeWidth = pen.canvas.width, scopeHeight = pen.canvas.height;
 const scopeStep = touchScreen ? 2 : 1;
-let frameId=0;
+let frameId=0, idleTimer=0, scopeActive;
 function queueFrame() {
+  clearTimeout(idleTimer);
   if(!frameId && !document.hidden) frameId=requestAnimationFrame(draw);
 }
 function draw(now) {
   frameId=0;
-  const active = analyser && !music.paused;
+  const active = Boolean(analyser) && !music.paused;
   if(active){
     analyser.getFloatTimeDomainData(wave);
     visual();
   }
   drawBackground(now);
+  if(active || scopeActive!==active) drawScope(active);
+  scopeActive=active;
+  if(active) queueFrame();
+  else if(!document.hidden && spaceBlend!==1){
+    idleTimer=setTimeout(queueFrame,Math.max(0,nextNoise-performance.now()));
+  }
+}
+function drawScope(active) {
   pen.clearRect(0,0,scopeWidth,scopeHeight);
   pen.beginPath();
   pen.strokeStyle = '#eaeaea';
@@ -573,7 +581,6 @@ function draw(now) {
     pen.lineTo(scopeWidth,scopeHeight/2);
   }
   pen.stroke();
-  if(active) queueFrame();
 }
 addEventListener('resize',resize);
 document.addEventListener('visibilitychange',queueFrame);
