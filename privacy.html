@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy | ForTwo</title>
+  <style>
+    :root { color-scheme:dark }
+    body { margin:0; background:#0c0c10; color:#dedee6; font:1rem/1.65 system-ui,sans-serif }
+    main { max-width:42rem; margin:auto; padding:2rem 1.25rem 4rem }
+    h1,h2 { color:#fafafa; line-height:1.2 }
+    h1 { margin-top:2rem; font-size:clamp(2rem,6vw,3rem) }
+    h2 { margin-top:1.75rem; font-size:1.15rem }
+    a { color:#a9dce8; overflow-wrap:anywhere; text-underline-offset:.2em }
+  </style>
+</head>
+<body>
+  <main>
+    <nav aria-label="Page navigation"><a href="index.html">ForTwo</a> · <a href="terms.html">Terms of Service</a></nav>
+    <h1>Privacy Policy</h1>
+    <p>This policy covers the ForTwo website and the hosted Notify app for Discord and Telegram.</p>
+
+    <h2>Data Notify receives</h2>
+    <p>When you use a Discord command, Notify receives the interaction from Discord and uses the command, pairing code when supplied, channel ID and type, and account and bot permissions to check and manage the subscription. In Telegram, Notify processes the chat ID, command text and any pairing code, and checks the sender's user ID against the group's administrator list for subscription changes.</p>
+    <p>The Minecraft mod sends a start or stop event to the service. Notify uses the server's private instance key from that request to derive the pairing code. It uses the uptime sent with a normal shutdown to format the announcement.</p>
+
+    <h2>Storage and delivery</h2>
+    <p>Cloudflare Workers processes the requests. The subscription record in Cloudflare D1 contains the platform, the Discord channel ID or Telegram chat ID, the server pairing code, and timestamps of the most recent accepted start and stop events. These timestamps prevent duplicate announcements. The database record does not store the private instance key, command history, administrator user IDs, or uptime.</p>
+    <p>Notify sends the relevant destination ID and announcement to Discord or Telegram to deliver the message. The connected platform also handles commands and replies. See the privacy policies of <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a>, <a href="https://discord.com/privacy">Discord</a>, and <a href="https://telegram.org/privacy">Telegram</a>.</p>
+
+    <h2>Retention and deletion</h2>
+    <p>Subscription records remain in the active database until removed. Run <code>/server-notify unsubscribe</code> in the subscribed Discord channel or <code>/unsubscribe</code> in the subscribed Telegram group. This deletes that destination's record from the active database and prevents future announcements. Previous announcements remain subject to the platform's controls.</p>
+    <p>For help deleting a subscription or requesting access to or correction of your data, email <a href="mailto:fo4r.t2wo@gmail.com">fo4r.t2wo@gmail.com</a>. Provide the relevant channel or group so the operator can identify the subscription.</p>
+
+    <h2>Visiting the website</h2>
+    <p>ForTwo's homepage has no account registration or analytics scripts. The site is hosted on GitHub Pages, which logs visitors' IP addresses for security. The homepage also requests typefaces from Google Fonts, so your browser connects to Google when loading them.</p>
+    <p>See the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a> and the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.</p>
+
+    <h2>Email and privacy requests</h2>
+    <p>If you contact ForTwo, the email you send includes your address and any information you choose to provide. For privacy questions or to request deletion of information you shared by email, contact <a href="mailto:fo4r.t2wo@gmail.com">fo4r.t2wo@gmail.com</a>.</p>
+  </main>
+</body>
+</html>

@@ -49,6 +49,28 @@ a:first-child:hover,a:first-child:focus-visible { color:var(--red) }
 a[aria-label="Modrinth"]:is(:hover,:focus-visible) { color:#1BD96A }
 a[aria-label="CurseForge"]:is(:hover,:focus-visible) { color:#F16436 }
 :focus-visible { outline:1px solid var(--paper); outline-offset:3px }
+.legal-links {
+  position:fixed;
+  left:max(clamp(16px,3vw,44px),env(safe-area-inset-left));
+  bottom:max(20px,env(safe-area-inset-bottom));
+  z-index:5;
+  display:flex;
+  gap:2px;
+}
+.legal-links a {
+  color:#b8b8c2;
+  border-radius:4px;
+}
+.legal-links a:is(:hover,:focus-visible) { color:var(--paper); background:#18181d }
+.legal-links svg {
+  width:17px;
+  height:17px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.65;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
 dialog {
   padding:32px 24px 26px; width:min(346px,90vw); text-align:center;
   background:#0c0c0f; color:inherit; border:1px solid var(--line);
@@ -112,7 +134,10 @@ h1.torn > span { visibility:hidden }
   main { padding:24px 16px 76px }
   h1 { font-size:48px }
   p { margin:10px auto }
-  aside { bottom:9px }
+  aside,.legal-links { bottom:max(9px,env(safe-area-inset-bottom)) }
+}
+@media(max-width:370px) {
+  .legal-links { bottom:calc(max(20px,env(safe-area-inset-bottom)) + 48px) }
 }
 </style>
 </head>
@@ -138,6 +163,14 @@ h1.torn > span { visibility:hidden }
 </nav>
 </article>
 </main>
+<footer class="legal-links" aria-label="Legal">
+  <a href="terms.html" aria-label="Terms of Service" title="Terms of Service">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></svg>
+  </a>
+  <a href="privacy.html" aria-label="Privacy Policy" title="Privacy Policy">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20 6v5.5c0 4.1-2.8 7.5-8 10-5.2-2.5-8-5.9-8-10V6zM9 12l2 2 4-4"/></svg>
+  </a>
+</footer>
 <aside aria-label="Audio player">
   <button id="play" aria-label="Play"><svg viewBox="0 0 16 16"><path id="symbol" d="M3 1L15 8 3 15Z"/></svg></button>
   <canvas id="scope" width="178" height="56" aria-hidden="true"></canvas>
